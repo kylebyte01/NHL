@@ -31,6 +31,13 @@ The **Tims Picks** panel shows one player per Tims Hockey Challenge group, chose
 
 Set `ODDS_API_KEY` ([The Odds API](https://the-odds-api.com/)) in the server's environment. Player groups come from Hockey Challenge Helper, an unofficial source. The server checks hourly from 11 AM to 6 PM Eastern until the day's picks are saved in `tims_picks.json`.
 
+## Password, tests and updates
+
+- Set `GOAL_LIGHT_PASSWORD` to require a password (any username). It is sent over plain HTTP, so keep the port off the internet.
+- `SETTINGS_FILE` and `TIMS_CACHE` move the saved files out of the code folder.
+- Run tests with `python -m unittest discover tests`.
+- Update a server with `git pull`, then restart the service.
+
 ## TV delay
 
 | Game                              | Delay                                   |

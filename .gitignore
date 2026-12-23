@@ -1,0 +1,6 @@
+settings.json
+tims_picks.json
+*.tmp
+*.env
+venv/
+__pycache__/

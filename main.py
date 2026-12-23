@@ -599,13 +599,19 @@ class NhlApiClient:
         raise last_exc
 
     async def fetch_todays_games(self) -> list[GameInfo]:
-        today = datetime.now(EASTERN_TZ).date().isoformat()
-        payload = await self._get_json(f"/schedule/{today}")
+        now = datetime.now(EASTERN_TZ).date()
+        today, yesterday = now.isoformat(), (now - timedelta(days=1)).isoformat()
+        # starting at yesterday also returns today, so one request covers both
+        payload = await self._get_json(f"/schedule/{yesterday}")
         games: list[GameInfo] = []
         for day in payload.get("gameWeek", []):
-            if day.get("date") != today:
+            date = day.get("date")
+            if date not in (today, yesterday):
                 continue
             for g in day.get("games", []):
+                # from yesterday, only games still being played after midnight
+                if date == yesterday and g.get("gameState") not in LIVE_STATES:
+                    continue
                 away, home = g.get("awayTeam", {}), g.get("homeTeam", {})
                 games.append(GameInfo(
                     game_id=g["id"],
@@ -1026,6 +1032,7 @@ async def monitor_game(
              tag, _format_local_time(game.start_time_utc), config.delay_for(game), kind)
 
     pending: set[asyncio.Task] = set()
+    waiting: dict[str, list[asyncio.Task]] = {}     # per team, oldest first
 
     def schedule(team: str, count: int) -> None:
         # Delay is looked up at goal time (so GUI edits apply to the next goal), and
@@ -1035,11 +1042,21 @@ async def monitor_game(
             task = asyncio.create_task(_deliver_goal(
                 GoalEvent(game.game_id, team), delay, tag, goal_queue, shutdown, config))
             pending.add(task)
+            waiting.setdefault(team, []).append(task)
             task.add_done_callback(pending.discard)
+
+    def retract(team: str, count: int) -> None:
+        # A goal was taken back: cancel its flash if it is still waiting out the delay.
+        tasks = [t for t in waiting.get(team, []) if not t.done()]
+        while count and tasks:
+            tasks.pop().cancel()
+            count -= 1
+            log.info("[%s] %s goal disallowed, flash cancelled.", tag, team)
+        waiting[team] = tasks
 
     cancelled = False
     try:
-        await _track_game(game, nhl_client, shutdown, config, tag, schedule)
+        await _track_game(game, nhl_client, shutdown, config, tag, schedule, retract)
     except asyncio.CancelledError:
         cancelled = True
         raise
@@ -1059,6 +1076,7 @@ async def _track_game(
     config: AppConfig,
     tag: str,
     schedule: Callable[[str, int], None],
+    retract: Callable[[str, int], None],
 ) -> None:
     wake = game.start_time_utc - timedelta(seconds=config.pregame_buffer_seconds)
     wait = (wake - datetime.now(timezone.utc)).total_seconds()
@@ -1107,10 +1125,12 @@ async def _track_game(
                      status.away_abbrev, a, status.home_abbrev, h)
         else:
             for team, delta in (
-                (status.away_abbrev, max(a - (last.away_score or 0), 0)),
-                (status.home_abbrev, max(h - (last.home_score or 0), 0)),
+                (status.away_abbrev, a - (last.away_score or 0)),
+                (status.home_abbrev, h - (last.home_score or 0)),
             ):
-                if delta:
+                if delta < 0:
+                    retract(team, -delta)
+                elif delta:
                     log.info("[%s] GOAL x%d — %s! Score: %s %d – %s %d", tag, delta, team,
                              status.away_abbrev, a, status.home_abbrev, h)
                     schedule(team, delta)
@@ -1296,6 +1316,10 @@ async def run() -> None:
             try:
                 if daemon:
                     def on_command(msg: dict) -> None:
+                        if msg.get("type") == "simulate" and msg.get("team") in TEAM_STYLES:
+                            # same queue as real goals, so the two can't collide
+                            goal_queue.put_nowait(GoalEvent(0, msg["team"]))
+                            return
                         if msg.get("type") != "config":
                             return
                         changed = config.apply(msg.get("settings") or {})

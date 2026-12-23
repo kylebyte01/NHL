@@ -23,10 +23,12 @@ import requests
 
 PICKS_URL = "https://api.hockeychallengehelper.com/api/picks"   # unofficial
 ODDS_URL = "https://api.the-odds-api.com/v4/sports/icehockey_nhl/events"
-CACHE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tims_picks.json")
+CACHE_PATH = os.getenv("TIMS_CACHE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tims_picks.json"))
 EASTERN = ZoneInfo("America/New_York")
 CHECK_HOURS = range(11, 19)     # automatic checks, 11 AM - 6 PM Eastern
 CHECK_EVERY = 3600              # seconds
+COOLDOWN = 900                  # seconds between forced refreshes (saves API credits)
+RETRY_INCOMPLETE = 3 * 3600     # retry a group that had no odds
 
 _lock = threading.Lock()
 _message = "No picks yet today."
@@ -116,18 +118,25 @@ def current() -> dict:
     return _cached() or {"date": _today(), "picks": [], "message": _message}
 
 
-def update(log: Callable[[str], None]) -> dict:
-    """Fetch today's picks unless they are already saved."""
+def update(log: Callable[[str], None], force: bool = False) -> dict:
+    """Fetch today's picks. Saved picks are kept unless forced or incomplete."""
     global _message
     with _lock:
-        if _cached():
-            return current()
+        old = _cached()
+        if old:
+            age = time.time() - old.get("fetched", 0)
+            wait = COOLDOWN if force else RETRY_INCOMPLETE
+            if age < wait or (not force and all(old["picks"])):
+                return old
         try:
             key = os.getenv("ODDS_API_KEY", "").strip()
             if not key:
                 raise NotReady("ODDS_API_KEY is not set on the server.")
             groups = _get_groups()      # first, so no credits are used without a list
-            data = {"date": _today(), "picks": _choose(groups, _get_odds(key)), "message": ""}
+            picks = _choose(groups, _get_odds(key))
+            if old:                     # started games have no odds: keep the earlier pick
+                picks = [new or prev for new, prev in zip(picks, old["picks"])]
+            data = {"date": _today(), "picks": picks, "message": "", "fetched": time.time()}
             with open(CACHE_PATH, "w", encoding="utf-8") as f:
                 json.dump(data, f)
             log("Tims picks updated.")
@@ -142,6 +151,6 @@ def update(log: Callable[[str], None]) -> dict:
 
 def run_scheduler(log: Callable[[str], None]) -> None:
     while True:
-        if datetime.now(EASTERN).hour in CHECK_HOURS and not _cached():
+        if datetime.now(EASTERN).hour in CHECK_HOURS:
             update(log)
         time.sleep(CHECK_EVERY)

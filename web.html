@@ -366,7 +366,7 @@ input[type="number"] { -moz-appearance: textfield; }
         </div>
       </div>
       <ul id="tims-list"><li class="games-empty">Loading picks…</li></ul>
-      <div class="games-hint">One per group, by anytime-goal odds. Checked hourly, 11 AM to 6 PM Eastern, until posted.</div>
+      <div class="games-hint">One per group, by anytime-goal odds. Checked hourly, 11 AM to 6 PM Eastern. Check now again before the first game for late scratches.</div>
     </div>
 
     <div class="panel grow">
@@ -883,7 +883,7 @@ $("sim-btn").addEventListener("click", async () => {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ team }),
     });
     const d = await r.json();
-    d.ok ? show("ok", "✓ Flash complete.") : show("err", d.error || "Failed.");
+    d.ok ? show("ok", "✓ Flash sent to the bulb.") : show("err", d.error || "Failed.");
   } catch (e) { show("err", e.message); }
   $("sim-btn").disabled = false;
 });

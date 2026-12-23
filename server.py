@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import hmac
 import json
 import os
 import subprocess
@@ -23,7 +24,8 @@ import tempfile
 import threading
 import time
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
@@ -59,6 +61,22 @@ RESTART_DELAY = 10.0           # min seconds between monitor (re)starts
 
 # static_folder=None: otherwise /static/<file> would expose the source tree
 app = Flask(__name__, static_folder=None)
+
+PASSWORD = os.getenv("GOAL_LIGHT_PASSWORD", "")
+
+
+@app.before_request
+def _guard():
+    """Optional password, plus a block on POSTs sent by other websites."""
+    if PASSWORD:
+        auth = request.authorization
+        if not auth or not hmac.compare_digest((auth.password or "").encode(), PASSWORD.encode()):
+            return Response("Password required.", 401,
+                            {"WWW-Authenticate": 'Basic realm="NHL Goal Light"'})
+    origin = request.headers.get("Origin")
+    if request.method == "POST" and origin and urlsplit(origin).netloc != request.host:
+        return jsonify({"error": "Cross-site request blocked."}), 403
+    return None
 
 # ── subprocess state ─────────────────────────────────────────────────────────
 _proc: subprocess.Popen | None = None
@@ -331,10 +349,35 @@ def _reconcile_locked(s: dict, push: bool = True) -> str | None:
     return _start_proc_locked(s)
 
 
+def _prune_games() -> None:
+    """Forget mutes and delays for games that are over."""
+    yesterday = (datetime.now(EASTERN_TZ).date() - timedelta(days=1)).isoformat()
+    try:
+        payload = _fetch_json(f"{NHL_API_BASE}/schedule/{yesterday}")
+        keep = {g["id"] for day in payload.get("gameWeek", []) for g in day.get("games", [])}
+    except Exception:
+        return
+    if not keep:
+        return
+    with _settings_lock:
+        muted = [g for g in _settings["muted_games"] if g in keep]
+        delays = {g: v for g, v in _settings["game_delays"].items() if int(g) in keep}
+        if muted == _settings["muted_games"] and delays == _settings["game_delays"]:
+            return
+        _settings.update(muted_games=muted, game_delays=delays)
+    _save_settings()
+    with _proc_lock:
+        _push_config_locked(_settings_copy())
+
+
 def _supervisor() -> None:
     """Keeps the monitor running: starts it on boot and restarts it if it dies."""
+    next_prune = 0.0
     while True:
         time.sleep(3)
+        if time.monotonic() >= next_prune:
+            _prune_games()
+            next_prune = time.monotonic() + 86400
         s = _settings_copy()
         with _proc_lock:
             if (s["enabled"] and s["bulb_ips"] and not _proc_is_alive()
@@ -499,7 +542,7 @@ def api_tims_picks():
 
 @app.route("/api/tims-picks/refresh", methods=["POST"])
 def api_tims_picks_refresh():
-    return jsonify(tims.update(_append_log))
+    return jsonify(tims.update(_append_log, force=True))
 
 
 # ── log streaming ────────────────────────────────────────────────────────────
@@ -577,6 +620,16 @@ def api_simulate_goal():
     if team not in main.TEAM_STYLES:
         return jsonify({"ok": False, "error": f"Unknown team: {team or '(none)'}"}), 400
 
+    # While the monitor runs, it does the flash so tests and real goals can't collide.
+    with _proc_lock:
+        if _proc_is_alive() and _proc.stdin is not None:
+            try:
+                _proc.stdin.write((json.dumps({"type": "simulate", "team": team}) + "\n").encode())
+                _proc.stdin.flush()
+                return jsonify({"ok": True, "error": None})
+            except (BrokenPipeError, OSError, ValueError):
+                return jsonify({"ok": False, "error": "Monitor is restarting, try again."}), 503
+
     if not _sim_lock.acquire(blocking=False):
         return jsonify({"ok": False, "error": "A simulation is already running"}), 409
     try:
@@ -616,4 +669,6 @@ if __name__ == "__main__":
     threading.Thread(target=_supervisor, name="supervisor", daemon=True).start()
     threading.Thread(target=tims.run_scheduler, args=(_append_log,), name="tims", daemon=True).start()
     print(f"NHL Goal Light GUI → http://localhost:{port}")
+    if not PASSWORD:
+        print("WARNING: GOAL_LIGHT_PASSWORD is not set; anyone on your network can use this page.")
     app.run(host=host, port=port, debug=False, threaded=True)
