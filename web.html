@@ -166,6 +166,13 @@ header {
 .games-empty { padding: 20px 14px; color: var(--muted); font-size: 12px; text-align: center; }
 .games-hint { padding: 7px 14px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--border); }
 
+/* ── Tims picks ── */
+#tims-list { list-style: none; }
+.tims-num {
+  width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #fff; flex-shrink: 0;
+  font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+}
+
 /* ── Simulate ── */
 .simulate-body { display: flex; align-items: center; gap: 8px; padding: 10px 14px; flex-wrap: wrap; }
 .simulate-result { font-size: 11px; min-height: 16px; padding: 0 14px 4px; }
@@ -349,6 +356,17 @@ input[type="number"] { -moz-appearance: textfield; }
       </div>
       <ul id="game-list"><li class="games-empty">Loading games…</li></ul>
       <div class="games-hint" id="games-hint"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <span>Tims Picks</span>
+        <div class="panel-header-actions">
+          <button class="btn" id="tims-refresh-btn">↻ Check now</button>
+        </div>
+      </div>
+      <ul id="tims-list"><li class="games-empty">Loading picks…</li></ul>
+      <div class="games-hint">One per group, by anytime-goal odds. Checked hourly, 11 AM to 6 PM Eastern, until posted.</div>
     </div>
 
     <div class="panel grow">
@@ -783,6 +801,43 @@ $("reset-delays-btn").addEventListener("click", () => {
 });
 $("refresh-games-btn").addEventListener("click", () => loadGames(true));
 
+/* ── Tims picks ───────────────────────────────────────────────────── */
+function renderPicks(d) {
+  const list = $("tims-list");
+  list.innerHTML = "";
+  const add = (cls, text, parent) => {
+    const el = document.createElement("span"); el.className = cls; el.textContent = text; parent.appendChild(el);
+  };
+  if (!d.picks.length) {
+    const li = document.createElement("li"); li.className = "games-empty"; li.textContent = d.message;
+    list.appendChild(li);
+    return;
+  }
+  d.picks.forEach((p, i) => {
+    const li = document.createElement("li"); li.className = "game-row";
+    add("tims-num", i + 1, li);
+    add("game-matchup", p ? p.name : "No odds for this group", li);
+    if (p) {
+      teamSwatches(p.team).forEach(s => li.appendChild(s));
+      if (p.team) add("game-time", p.team, li);
+      add("game-badge", `${p.chance}%`, li);
+    }
+    list.appendChild(li);
+  });
+}
+async function loadPicks(refresh = false) {
+  try {
+    const r = await fetch("/api/tims-picks" + (refresh ? "/refresh" : ""), { method: refresh ? "POST" : "GET" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    renderPicks(await r.json());
+  } catch (e) { renderPicks({ picks: [], message: `Could not load picks: ${e.message}` }); }
+}
+$("tims-refresh-btn").addEventListener("click", async () => {
+  $("tims-refresh-btn").disabled = true;
+  await loadPicks(true);
+  $("tims-refresh-btn").disabled = false;
+});
+
 /* ── Run state (monitor starts by itself; these just pause/resume) ──────── */
 async function pollStatus() {
   try {
@@ -851,6 +906,8 @@ $("sim-btn").addEventListener("click", async () => {
   }
 
   initLog();
+  loadPicks();
+  setInterval(() => loadPicks(), 60000);
   await loadGames();
   pollStatus();
   if (s && !(s.bulb_ips || []).length) setDrawer(true);       // first run: show where to add the bulb

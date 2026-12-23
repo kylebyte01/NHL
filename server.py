@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 from flask import Flask, Response, jsonify, request, send_from_directory, stream_with_context
 
 import main  # AppConfig, team data, BulbController, probe_bulb
+import tims  # Tims Hockey Challenge picks
 
 # ── HTTP helper (requests if available, urllib otherwise) ────────────────────
 try:
@@ -489,6 +490,18 @@ def api_team_colors():
     return jsonify(out)
 
 
+# ── Tims picks ───────────────────────────────────────────────────────────────
+
+@app.route("/api/tims-picks")
+def api_tims_picks():
+    return jsonify(tims.current())
+
+
+@app.route("/api/tims-picks/refresh", methods=["POST"])
+def api_tims_picks_refresh():
+    return jsonify(tims.update(_append_log))
+
+
 # ── log streaming ────────────────────────────────────────────────────────────
 
 @app.route("/api/log-history")
@@ -601,5 +614,6 @@ if __name__ == "__main__":
     port = int(os.getenv("SERVER_PORT", "5000"))
     host = os.getenv("SERVER_HOST", "0.0.0.0")
     threading.Thread(target=_supervisor, name="supervisor", daemon=True).start()
+    threading.Thread(target=tims.run_scheduler, args=(_append_log,), name="tims", daemon=True).start()
     print(f"NHL Goal Light GUI → http://localhost:{port}")
     app.run(host=host, port=port, debug=False, threaded=True)

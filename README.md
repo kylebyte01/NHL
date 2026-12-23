@@ -25,6 +25,12 @@ Add your bulb IP(s) in the sidebar. That's it — monitoring starts automaticall
 (you can also seed the bulb with `BULB_IP=192.168.1.x`). Keep `server.py` running (e.g. a Raspberry Pi, always-on PC, or Replit) and it
 handles every game day by itself. **Pause / Resume** is there if you want the lights off.
 
+## Tims picks
+
+The **Tims Picks** panel shows one player per Tims Hockey Challenge group, chosen by anytime-goalscorer odds. You still enter them in the Tims app.
+
+Set `ODDS_API_KEY` ([The Odds API](https://the-odds-api.com/)) in the server's environment. Player groups come from Hockey Challenge Helper, an unofficial source. The server checks hourly from 11 AM to 6 PM Eastern until the day's picks are saved in `tims_picks.json`.
+
 ## TV delay
 
 | Game                              | Delay                                   |
