@@ -59,7 +59,7 @@ header {
   justify-content: center; transition: border-color .15s, color .15s; flex-shrink: 0;
 }
 .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
-#menu-btn { display: none; }
+#menu-btn { display: flex; }
 
 /* ── Sidebar ── */
 .sidebar {
@@ -164,13 +164,40 @@ header {
 .game-delay-input:focus { border-color: var(--accent); }
 .game-delay-input.manual { border-color: var(--yellow); }
 .games-empty { padding: 20px 14px; color: var(--muted); font-size: 12px; text-align: center; }
-.games-hint { padding: 7px 14px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--border); }
 
 /* ── Tims picks ── */
-#tims-list { list-style: none; }
+#tims-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1px; background: var(--border); }
+#tims-list > * { background: var(--surface); min-width: 0; }
+#tims-list > .games-empty { grid-column: 1 / -1; }
+.tims-group-title {
+  font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  padding: 8px 14px; border-bottom: 1px solid var(--border);
+}
 .tims-num {
-  width: 18px; height: 18px; border-radius: 50%; background: var(--accent); color: #fff; flex-shrink: 0;
+  width: 18px; height: 18px; border-radius: 50%; background: var(--surface2); border: 1px solid var(--border); flex-shrink: 0;
   font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+}
+.game-row.best .tims-num { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pick-main { flex: 1; min-width: 0; }
+.pick-name { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; }
+.pick-stats { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pick-chance { font-size: 15px; font-weight: 700; text-align: right; line-height: 1.1; }
+.pick-chance small { display: block; font-size: 9px; font-weight: 500; color: var(--muted); text-transform: uppercase; }
+
+/* ── Collapsing ── */
+.panel-header, .section-label { cursor: pointer; user-select: none; }
+.chevron {
+  background: none; border: 0; color: var(--muted); cursor: pointer; font: inherit; display: inline-block;
+  width: 16px; margin-right: 4px; transition: transform .15s;
+}
+.collapsed .chevron { transform: rotate(-90deg); }
+.panel.collapsed { flex: 0 0 auto; }
+.panel.collapsed > :not(.panel-header), .sidebar-section.collapsed > :not(.section-label) { display: none !important; }
+.panel.collapsed > .panel-header { border-bottom: 0; }
+.panel.collapsed .panel-header-actions { display: none; }
+@media (min-width: 681px) {
+  .app.side-hidden { grid-template-columns: 0 minmax(0, 1fr); }
+  .app.side-hidden .sidebar { visibility: hidden; padding: 0; border: 0; }
 }
 
 /* ── Simulate ── */
@@ -223,7 +250,6 @@ input[type="number"] { -moz-appearance: textfield; }
 @media (max-width: 680px) {
   :root { --header-h: 52px; }
   html, body { height: auto; min-height: 100%; }
-  #menu-btn { display: flex; }
   .app { display: block; height: auto; min-height: 100dvh; overflow: visible; }
   header {
     position: sticky; top: 0; height: calc(var(--header-h) + env(safe-area-inset-top));
@@ -339,7 +365,6 @@ input[type="number"] { -moz-appearance: textfield; }
       <div class="field"><label>Pregame buffer (s) <span class="tip" data-tip="Seconds before puck drop to start polling. 300 = 5 min early.">?</span></label><input type="number" id="pregame_buffer_seconds" inputmode="numeric" min="0" step="30" /></div>
       <div class="field"><label>Restore transition (ms) <span class="tip" data-tip="Fade time back to your original color after a flash.">?</span></label><input type="number" id="restore_transition_ms" inputmode="numeric" min="0" step="10" /></div>
     </div>
-    <p class="sidebar-note">Every change is saved and applied instantly.</p>
   </aside>
 
   <main class="main">
@@ -355,18 +380,17 @@ input[type="number"] { -moz-appearance: textfield; }
         </div>
       </div>
       <ul id="game-list"><li class="games-empty">Loading games…</li></ul>
-      <div class="games-hint" id="games-hint"></div>
     </div>
 
     <div class="panel">
       <div class="panel-header">
         <span>Tims Picks</span>
         <div class="panel-header-actions">
+          <span class="log-count" id="tims-updated"></span>
           <button class="btn" id="tims-refresh-btn">↻ Check now</button>
         </div>
       </div>
-      <ul id="tims-list"><li class="games-empty">Loading picks…</li></ul>
-      <div class="games-hint">One per group, by anytime-goal odds. Checked hourly, 11 AM to 6 PM Eastern. Check now again before the first game for late scratches.</div>
+      <div id="tims-list"><div class="games-empty">Loading picks…</div></div>
     </div>
 
     <div class="panel grow">
@@ -384,7 +408,6 @@ input[type="number"] { -moz-appearance: textfield; }
       <div class="controls">
         <button class="btn btn-primary" id="start-btn">▶ Resume</button>
         <button class="btn btn-danger" id="stop-btn">■ Pause</button>
-        <span class="run-hint" id="run-hint">Runs automatically — tracks every game, every day.</span>
       </div>
     </div>
 
@@ -406,7 +429,6 @@ input[type="number"] { -moz-appearance: textfield; }
         <button class="btn btn-primary" id="sim-btn">⚡ Test on bulb</button>
         <button class="btn" id="colors-reset-all">Reset all colours</button>
       </div>
-      <div class="sim-style" id="sim-style">Pick a team to change its colours. Changes are saved permanently and used for the next goal.</div>
       <div class="simulate-result" id="sim-result"></div>
     </div>
   </main>
@@ -518,11 +540,15 @@ function attachSettingsHandlers() {
 
 /* ── Drawer / tooltip / theme ───────────────────────────────────────────── */
 function setDrawer(open) {
+  if (open) document.querySelector(".app").classList.remove("side-hidden");
   sidebar.classList.toggle("open", open);
   overlay.classList.toggle("open", open);
   document.body.classList.toggle("lock", open && window.matchMedia("(max-width: 680px)").matches);
 }
-$("menu-btn").addEventListener("click", () => setDrawer(!sidebar.classList.contains("open")));
+$("menu-btn").addEventListener("click", () => {
+  if (window.matchMedia("(max-width: 680px)").matches) return setDrawer(!sidebar.classList.contains("open"));
+  remember("side", document.querySelector(".app").classList.toggle("side-hidden"));
+});
 overlay.addEventListener("click", () => setDrawer(false));
 
 document.querySelectorAll(".tip").forEach(el => {
@@ -549,6 +575,37 @@ function setTheme(t) {
 }
 $("theme-btn").addEventListener("click", () =>
   setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark"));
+
+/* ── Collapsing (remembered in this browser) ────────────────────────────── */
+const COLLAPSE_KEY = "nhl_collapsed";
+let collapsed = {};
+try { collapsed = JSON.parse(localStorage.getItem(COLLAPSE_KEY)) || {}; } catch (_) {}
+function remember(key, value) {
+  collapsed[key] = value;
+  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsed)); } catch (_) {}
+}
+function makeCollapsible(box, header, title) {
+  const key = title.textContent.trim();
+  const btn = document.createElement("button");
+  btn.className = "chevron"; btn.textContent = "▾"; btn.setAttribute("aria-label", `Show or hide ${key}`);
+  title.prepend(btn);
+  const apply = shut => { box.classList.toggle("collapsed", shut); btn.setAttribute("aria-expanded", String(!shut)); };
+  apply(!!collapsed[key]);
+  header.addEventListener("click", e => {
+    if (e.target.closest("button:not(.chevron), input, select, .tip")) return;
+    const shut = !box.classList.contains("collapsed");
+    apply(shut); remember(key, shut);
+  });
+}
+document.querySelectorAll(".panel").forEach(p => {
+  const h = p.querySelector(".panel-header");
+  makeCollapsible(p, h, h.querySelector("span"));
+});
+document.querySelectorAll(".sidebar-section").forEach(s => {
+  const label = s.querySelector(".section-label");
+  makeCollapsible(s, label, label);
+});
+if (collapsed.side) document.querySelector(".app").classList.add("side-hidden");
 
 /* ── Log ────────────────────────────────────────────────────────────────── */
 let _logLines = 0;
@@ -680,17 +737,10 @@ const isLive = s => s === "LIVE" || s === "CRIT";
 const isFinal = s => s === "FINAL" || s === "OFF";
 const fmtTime = iso => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-function updateGamesHint() {
-  $("games-hint").textContent =
-    `★ ${teamName(primarySel.value)} games use ${num("primary_delay_seconds", 60)}s · all other games ${num("default_delay_seconds", 45)}s. ` +
-    `Every game is tracked — untick one to mute it. Edit a delay to override that game (yellow). Changes apply instantly.`;
-}
-
 function renderGames() {
   const a = document.activeElement;
   if (a && a.classList && a.classList.contains("game-delay-input")) return;   // don't steal focus mid-typing
   gameList.innerHTML = "";
-  updateGamesHint();
   if (!state.games.length) { gameList.innerHTML = '<li class="games-empty">No games scheduled today.</li>'; return; }
 
   const sorted = [...state.games].sort((x, y) =>
@@ -802,27 +852,35 @@ $("reset-delays-btn").addEventListener("click", () => {
 $("refresh-games-btn").addEventListener("click", () => loadGames(true));
 
 /* ── Tims picks ───────────────────────────────────────────────────── */
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function pickRow(p, i) {
+  const row = el("div", "game-row" + (i === 0 ? " best" : ""));
+  const main = el("div", "pick-main"), name = el("div", "pick-name");
+  name.append(el("span", "", p.name), ...teamSwatches(p.team));
+  const stats = p.gp === undefined ? "Stats unavailable"
+    : `${p.gp} GP · ${p.g} G · ${p.a} A · ${p.p} PTS · ${p.gp ? (p.sog / p.gp).toFixed(1) : "0.0"} SOG/GP`;
+  main.append(name, el("div", "pick-stats", [p.team, stats].filter(Boolean).join(" · ")));
+  const chance = el("div", "pick-chance", `${p.chance}%`);
+  chance.append(el("small", "", "goal"));
+  row.append(el("span", "tims-num", i + 1), main, chance);
+  return row;
+}
 function renderPicks(d) {
   const list = $("tims-list");
   list.innerHTML = "";
-  const add = (cls, text, parent) => {
-    const el = document.createElement("span"); el.className = cls; el.textContent = text; parent.appendChild(el);
-  };
-  if (!d.picks.length) {
-    const li = document.createElement("li"); li.className = "games-empty"; li.textContent = d.message;
-    list.appendChild(li);
-    return;
-  }
-  d.picks.forEach((p, i) => {
-    const li = document.createElement("li"); li.className = "game-row";
-    add("tims-num", i + 1, li);
-    add("game-matchup", p ? p.name : "No odds for this group", li);
-    if (p) {
-      teamSwatches(p.team).forEach(s => li.appendChild(s));
-      if (p.team) add("game-time", p.team, li);
-      add("game-badge", `${p.chance}%`, li);
-    }
-    list.appendChild(li);
+  $("tims-updated").textContent = d.fetched ? `Updated ${fmtTime(d.fetched * 1000)}` : "";
+  if (!d.groups.length) { list.appendChild(el("div", "games-empty", d.message)); return; }
+  d.groups.forEach((players, i) => {
+    const group = el("div", "");
+    group.append(el("div", "tims-group-title", `Pick ${i + 1}`));
+    if (players.length) players.forEach((p, n) => group.append(pickRow(p, n)));
+    else group.append(el("div", "games-empty", "No odds yet"));
+    list.appendChild(group);
   });
 }
 async function loadPicks(refresh = false) {
@@ -830,7 +888,7 @@ async function loadPicks(refresh = false) {
     const r = await fetch("/api/tims-picks" + (refresh ? "/refresh" : ""), { method: refresh ? "POST" : "GET" });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     renderPicks(await r.json());
-  } catch (e) { renderPicks({ picks: [], message: `Could not load picks: ${e.message}` }); }
+  } catch (e) { renderPicks({ groups: [], message: `Could not load picks: ${e.message}` }); }
 }
 $("tims-refresh-btn").addEventListener("click", async () => {
   $("tims-refresh-btn").disabled = true;
@@ -851,9 +909,6 @@ async function pollStatus() {
     statusPill.textContent = text; statusPill.className = "status-pill " + cls;
     startBtn.disabled = d.enabled;
     stopBtn.disabled = !d.enabled;
-    $("run-hint").textContent = d.enabled
-      ? "Runs automatically — tracks every game, every day."
-      : "Paused — no goal lights until you resume.";
   } catch (_) {}
 }
 startBtn.addEventListener("click", async () => {
@@ -909,6 +964,7 @@ $("sim-btn").addEventListener("click", async () => {
   loadPicks();
   setInterval(() => loadPicks(), 60000);
   await loadGames();
+  loadPicks();          // again, now that team colours and games are ready
   pollStatus();
   if (s && !(s.bulb_ips || []).length) setDrawer(true);       // first run: show where to add the bulb
   setInterval(pollStatus, 3000);

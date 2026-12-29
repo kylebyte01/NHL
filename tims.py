@@ -2,7 +2,8 @@
 Tims Hockey Challenge picks
 ===========================
 
-One pick per group, chosen by anytime-goalscorer odds.
+The top three players in each group by anytime-goalscorer odds, with season
+stats from the NHL.
 
 Needs ODDS_API_KEY in the environment (https://the-odds-api.com).
 The day's result is cached in tims_picks.json, so odds credits are spent once.
@@ -23,6 +24,8 @@ import requests
 
 PICKS_URL = "https://api.hockeychallengehelper.com/api/picks"   # unofficial
 ODDS_URL = "https://api.the-odds-api.com/v4/sports/icehockey_nhl/events"
+NHL_URL = "https://api-web.nhle.com/v1"
+TOP_N = 3
 CACHE_PATH = os.getenv("TIMS_CACHE", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tims_picks.json"))
 EASTERN = ZoneInfo("America/New_York")
 CHECK_HOURS = range(11, 19)     # automatic checks, 11 AM - 6 PM Eastern
@@ -88,34 +91,72 @@ def _get_odds(key: str) -> dict[str, float]:
     return {name: statistics.median(v) for name, v in probs.items()}
 
 
-def _choose(groups: list[list[dict]], odds: dict[str, float]) -> list[dict]:
-    picks = []
-    for players in groups:
-        priced = [(odds[_norm(p["fullName"])], p) for p in players
-                  if _norm(p["fullName"]) in odds]
-        if priced:
-            prob, p = max(priced, key=lambda item: item[0])
-            picks.append({"name": p["fullName"], "team": p.get("team") or "",
-                          "chance": round(prob * 100)})
-        else:
-            picks.append(None)
-    if not any(picks):
+def _get_stats() -> tuple[dict[str, dict], set[str]]:
+    """Season stats for skaters playing today, and the teams whose games have started.
+
+    Stats are a bonus: if the NHL API fails, picks are still shown without them.
+    """
+    stats: dict[str, dict] = {}
+    started: set[str] = set()
+    teams: set[str] = set()
+    try:
+        week = requests.get(f"{NHL_URL}/schedule/{_today()}", timeout=20).json()["gameWeek"]
+        for day in week:
+            if day["date"] != _today():
+                continue
+            for game in day["games"]:
+                pair = {game["awayTeam"]["abbrev"], game["homeTeam"]["abbrev"]}
+                teams |= pair
+                if game["gameState"] not in ("FUT", "PRE"):
+                    started |= pair
+    except (requests.RequestException, ValueError, KeyError):
+        return stats, started
+    for team in teams:
+        try:
+            club = requests.get(f"{NHL_URL}/club-stats/{team}/now", timeout=20).json()
+            for s in club["skaters"]:
+                name = f"{s['firstName']['default']} {s['lastName']['default']}"
+                stats[_norm(name)] = {
+                    "team": team, "gp": s["gamesPlayed"], "g": s["goals"],
+                    "a": s["assists"], "p": s["points"], "sog": s["shots"],
+                }
+        except (requests.RequestException, ValueError, KeyError):
+            continue
+    return stats, started
+
+
+def _rank(groups: list[list[dict]], odds: dict[str, float], stats: dict[str, dict],
+          old: list[list[dict]], started: set[str]) -> list[list[dict]]:
+    ranked = []
+    for i, players in enumerate(groups):
+        best: dict[str, dict] = {}
+        # started games have no odds any more, so keep those earlier entries
+        for p in old[i] if i < len(old) else []:
+            if p["team"] in started:
+                best[p["name"]] = p
+        for p in players:
+            name, key = p["fullName"], _norm(p["fullName"])
+            if key in odds:
+                best[name] = {"name": name, "team": p.get("team") or "",
+                              "chance": round(odds[key] * 100), **stats.get(key, {})}
+        ranked.append(sorted(best.values(), key=lambda p: p["chance"], reverse=True)[:TOP_N])
+    if not any(ranked):
         raise NotReady("No goalscorer odds available yet.")
-    return picks
+    return ranked
 
 
 def _cached() -> dict | None:
     try:
         with open(CACHE_PATH, encoding="utf-8") as f:
             data = json.load(f)
-        return data if data.get("date") == _today() else None
+        return data if data.get("date") == _today() and "groups" in data else None
     except (OSError, ValueError, AttributeError):
         return None
 
 
 def current() -> dict:
     """What the web page shows. Never calls an external API."""
-    return _cached() or {"date": _today(), "picks": [], "message": _message}
+    return _cached() or {"date": _today(), "groups": [], "message": _message}
 
 
 def update(log: Callable[[str], None], force: bool = False) -> dict:
@@ -126,17 +167,17 @@ def update(log: Callable[[str], None], force: bool = False) -> dict:
         if old:
             age = time.time() - old.get("fetched", 0)
             wait = COOLDOWN if force else RETRY_INCOMPLETE
-            if age < wait or (not force and all(old["picks"])):
+            if age < wait or (not force and all(old["groups"])):
                 return old
         try:
             key = os.getenv("ODDS_API_KEY", "").strip()
             if not key:
                 raise NotReady("ODDS_API_KEY is not set on the server.")
             groups = _get_groups()      # first, so no credits are used without a list
-            picks = _choose(groups, _get_odds(key))
-            if old:                     # started games have no odds: keep the earlier pick
-                picks = [new or prev for new, prev in zip(picks, old["picks"])]
-            data = {"date": _today(), "picks": picks, "message": "", "fetched": time.time()}
+            odds = _get_odds(key)
+            stats, started = _get_stats()
+            ranked = _rank(groups, odds, stats, old["groups"] if old else [], started)
+            data = {"date": _today(), "groups": ranked, "message": "", "fetched": time.time()}
             with open(CACHE_PATH, "w", encoding="utf-8") as f:
                 json.dump(data, f)
             log("Tims picks updated.")
